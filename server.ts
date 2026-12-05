@@ -213,7 +213,14 @@ async function startServer() {
       });
 
       const rawText = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(rawText);
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const normalizeHex = (val: unknown, fallback: string) => {
+        if (typeof val !== 'string') return fallback;
+        const clean = val.trim().replace(/^#/, '');
+        return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean}` : fallback;
+      };
+      parsed.baseHex = normalizeHex(parsed.baseHex, '#5E3824');
+      parsed.highlightHex = normalizeHex(parsed.highlightHex, '#C28A5B');
       return res.json({ recommendation: parsed });
     } catch (error) {
       const message =

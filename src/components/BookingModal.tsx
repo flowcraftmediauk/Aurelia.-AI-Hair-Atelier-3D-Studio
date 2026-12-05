@@ -326,6 +326,7 @@ export default function BookingModal({
                   <input
                     type="date"
                     required
+                    min={new Date().toISOString().split('T')[0]}
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
                     className="w-full rounded-xl bg-white border border-[#2A2421]/15 px-3.5 py-2.5 text-sm tabular-nums focus:outline-none focus:border-[#B59272]"

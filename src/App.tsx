@@ -114,6 +114,17 @@ export default function App() {
     }));
   };
 
+  const handleCustomColorChange = (baseHex: string, highlightHex: string) => {
+    setActiveLook((prev) => ({
+      ...prev,
+      name: `Custom Shade (${baseHex.toUpperCase()})`,
+      baseHex,
+      highlightHex,
+      finishLabel: 'Custom Atelier Pigment',
+      formulaNote: `Bespoke ${baseHex.toUpperCase()} blend with sunlit ribbon lift`,
+    }));
+  };
+
   const handleAIRecommendation = (rec: AIConsultationResult) => {
     const validSil: HairSilhouetteId =
       rec.silhouetteStyle === 'bob' ||
@@ -123,11 +134,14 @@ export default function App() {
         ? rec.silhouetteStyle
         : 'waves';
 
+    const cleanBase = String(rec.baseHex || '').trim().replace(/^#/, '');
+    const cleanHl = String(rec.highlightHex || '').trim().replace(/^#/, '');
+
     setActiveLook({
       name: rec.colorFormula || rec.lookTitle,
       silhouette: validSil,
-      baseHex: /^#[0-9a-fA-F]{6}$/.test(rec.baseHex) ? rec.baseHex : '#5E3824',
-      highlightHex: /^#[0-9a-fA-F]{6}$/.test(rec.highlightHex) ? rec.highlightHex : '#C28A5B',
+      baseHex: /^[0-9a-fA-F]{6}$/.test(cleanBase) ? `#${cleanBase}` : '#5E3824',
+      highlightHex: /^[0-9a-fA-F]{6}$/.test(cleanHl) ? `#${cleanHl}` : '#C28A5B',
       sheenLevel: Math.min(0.98, Math.max(0.35, rec.sheenLevel || 0.85)),
       finishLabel: 'AI Calibrated Finish',
       formulaNote: rec.cutArchitecture,
@@ -362,7 +376,14 @@ export default function App() {
                   <TiltCard3D key={service.id} maxTilt={7} className="rounded-t-full">
                     <button
                       type="button"
-                      onClick={() => setSelectedServiceId(service.id)}
+                      onClick={() => {
+                        setSelectedServiceId(service.id);
+                        if (window.innerWidth < 1024) {
+                          document
+                            .getElementById('service-options-panel')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }
+                      }}
                       className="w-full group text-left focus:outline-none cursor-pointer"
                     >
                       <div
@@ -391,7 +412,7 @@ export default function App() {
                         </span>
                       </div>
                       <p className="text-xs text-[#7A6D64] mt-0.5 tabular-nums">
-                        {service.duration} · View treatments
+                        {service.duration} · {isSelected ? 'Selected below' : 'View treatments'}
                       </p>
                     </button>
                   </TiltCard3D>
@@ -400,7 +421,10 @@ export default function App() {
             </div>
 
             {/* Interactive Service Detail Panel */}
-            <div className="mt-10 rounded-3xl bg-[#F5F0EA] border border-[#2A2421]/10 p-6 lg:p-8">
+            <div
+              id="service-options-panel"
+              className="mt-10 rounded-3xl bg-[#F5F0EA] border border-[#2A2421]/10 p-6 lg:p-8"
+            >
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#2A2421]/10 pb-5">
                 <div>
                   <p className="text-xs text-[#7A6D64]">
@@ -493,8 +517,15 @@ export default function App() {
                   customPortraitUrl={customPortraitUrl}
                   onSelectPreset={handleSelectPreset}
                   onChangeSilhouette={handleChangeSilhouette}
+                  onCustomColorChange={handleCustomColorChange}
                   onBookLook={() =>
                     openBooking({
+                      serviceId:
+                        activeLook.silhouette === 'updo'
+                          ? 'editorial-styling'
+                          : activeLook.silhouette === 'bob'
+                            ? 'hairdressing'
+                            : 'color-artistry',
                       formula: `${activeLook.name} (${activeLook.silhouette})`,
                     })
                   }

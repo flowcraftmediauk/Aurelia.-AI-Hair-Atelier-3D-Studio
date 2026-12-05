@@ -1,5 +1,10 @@
-import { useState, useRef, type PointerEvent as ReactPointerEvent } from 'react';
-import { Check, Columns2, Download, RotateCcw } from 'lucide-react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { Check, Columns2, Download, Eye, Palette, RotateCcw } from 'lucide-react';
 import {
   ATELIER_SERVICES,
   HAIR_SHADE_PRESETS,
@@ -24,6 +29,7 @@ interface HairTryOnStageProps {
   customPortraitUrl: string | null;
   onSelectPreset: (preset: HairShadePreset) => void;
   onChangeSilhouette: (silhouette: HairSilhouetteId) => void;
+  onCustomColorChange: (baseHex: string, highlightHex: string) => void;
   onBookLook: () => void;
 }
 
@@ -76,9 +82,258 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
   };
 }
 
-function getLuminance(hex: string): number {
-  const { r, g, b } = hexToRgb(hex);
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+function deriveHighlightHex(baseHex: string): string {
+  const { r, g, b } = hexToRgb(baseHex);
+  const lift = (v: number) => Math.min(255, Math.round(v + (255 - v) * 0.36));
+  const toHex = (v: number) => v.toString(16).padStart(2, '0');
+  return `#${toHex(lift(r))}${toHex(lift(g))}${toHex(lift(b))}`;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+function ellipseDist(
+  nx: number,
+  ny: number,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number
+): number {
+  const dx = (nx - cx) / rx;
+  const dy = (ny - cy) / ry;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+interface MaskCache {
+  url: string;
+  silhouette: HairSilhouetteId;
+  isCustom: boolean;
+  width: number;
+  height: number;
+  sourcePixels: Uint8ClampedArray;
+  hairMask: Float32Array;
+  avgHairLuma: number;
+}
+
+function buildHairMask(
+  pixels: Uint8ClampedArray,
+  w: number,
+  h: number,
+  silhouette: HairSilhouetteId,
+  isCustom: boolean
+): { mask: Float32Array; avgHairLuma: number } {
+  const rawMask = new Float32Array(w * h);
+  let lumaSum = 0;
+  let weightSum = 0;
+
+  for (let y = 0; y < h; y++) {
+    const ny = y / h;
+    for (let x = 0; x < w; x++) {
+      const nx = x / w;
+      const idx = y * w + x;
+      const p = idx * 4;
+      const r = pixels[p];
+      const g = pixels[p + 1];
+      const b = pixels[p + 2];
+
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      const maxc = r > g ? (r > b ? r : b) : g > b ? g : b;
+      const minc = r < g ? (r < b ? r : b) : g < b ? g : b;
+      const chroma = maxc - minc;
+      const warmDiff = r - b;
+
+      let regionWeight = 0;
+      let exclusion = 0;
+
+      if (isCustom) {
+        const outer = 1 - smoothstep(0.88, 1.25, ellipseDist(nx, ny, 0.5, 0.38, 0.44, 0.46));
+        const faceCut = 1 - smoothstep(0.75, 1.05, ellipseDist(nx, ny, 0.5, 0.36, 0.145, 0.175));
+        const neckCut = 1 - smoothstep(0.75, 1.1, ellipseDist(nx, ny, 0.5, 0.72, 0.22, 0.26));
+        regionWeight = outer;
+        exclusion = Math.max(faceCut, neckCut);
+      } else if (silhouette === 'waves') {
+        const hairEnv = 1 - smoothstep(0.95, 1.22, ellipseDist(nx, ny, 0.49, 0.38, 0.44, 0.42));
+        const crownEnv = 1 - smoothstep(0.85, 1.15, ellipseDist(nx, ny, 0.48, 0.16, 0.26, 0.14));
+        const faceCut = 1 - smoothstep(0.78, 1.08, ellipseDist(nx, ny, 0.54, 0.305, 0.125, 0.145));
+        const neckHandCut =
+          1 - smoothstep(0.76, 1.08, ellipseDist(nx, ny, 0.51, 0.58, 0.14, 0.22));
+        const blouseCut = ny > 0.54 ? smoothstep(0.54, 0.68, ny) * (1 - smoothstep(0.16, 0.28, Math.abs(nx - 0.5))) : 0;
+        const chairCut = smoothstep(0.76, 0.88, ny);
+        regionWeight = Math.max(hairEnv, crownEnv) * (1 - chairCut);
+        exclusion = Math.max(faceCut, neckHandCut, blouseCut);
+      } else if (silhouette === 'lob') {
+        const hairEnv = 1 - smoothstep(0.92, 1.22, ellipseDist(nx, ny, 0.49, 0.46, 0.41, 0.47));
+        const faceCut = 1 - smoothstep(0.78, 1.08, ellipseDist(nx, ny, 0.46, 0.285, 0.12, 0.142));
+        const chestCut = 1 - smoothstep(0.74, 1.08, ellipseDist(nx, ny, 0.51, 0.6, 0.125, 0.18));
+        const shoulderRightCut =
+          1 - smoothstep(0.75, 1.08, ellipseDist(nx, ny, 0.87, 0.72, 0.14, 0.18));
+        regionWeight = hairEnv;
+        exclusion = Math.max(faceCut, chestCut, shoulderRightCut);
+      } else if (silhouette === 'bob') {
+        const hairEnv = 1 - smoothstep(0.9, 1.2, ellipseDist(nx, ny, 0.5, 0.42, 0.28, 0.34));
+        const faceCut = 1 - smoothstep(0.78, 1.06, ellipseDist(nx, ny, 0.49, 0.295, 0.115, 0.138));
+        const torsoCut = 1 - smoothstep(0.72, 1.06, ellipseDist(nx, ny, 0.5, 0.71, 0.21, 0.29));
+        regionWeight = hairEnv;
+        exclusion = Math.max(faceCut, torsoCut);
+      } else {
+        // Bridal Chignon (side profile facing right)
+        const hairEnv = 1 - smoothstep(0.88, 1.16, ellipseDist(nx, ny, 0.47, 0.34, 0.32, 0.23));
+        const faceCut = 1 - smoothstep(0.75, 1.05, ellipseDist(nx, ny, 0.69, 0.38, 0.15, 0.17));
+        const neckCut = 1 - smoothstep(0.72, 1.05, ellipseDist(nx, ny, 0.53, 0.66, 0.26, 0.24));
+        regionWeight = hairEnv;
+        exclusion = Math.max(faceCut, neckCut);
+      }
+
+      if (regionWeight <= 0.02 || exclusion >= 0.96) {
+        rawMask[idx] = 0;
+        continue;
+      }
+
+      // Reject light neutral studio walls and ivory/white clothing
+      const isBrightNeutral =
+        smoothstep(158, 198, luma) * (1 - smoothstep(22, 46, chroma)) * (1 - smoothstep(26, 48, warmDiff));
+      const isPureHighlightWall = smoothstep(214, 242, luma) * (1 - smoothstep(28, 52, chroma));
+
+      // Reject smooth skin pixels even near jawline / neck / ear
+      const isSkinTone =
+        r > g &&
+        g > b &&
+        r - g >= 8 &&
+        r - g <= 52 &&
+        g - b >= 4 &&
+        g - b <= 42 &&
+        luma > 112 &&
+        luma < 228
+          ? smoothstep(112, 145, luma) * (1 - smoothstep(0.28, 0.48, chroma / Math.max(1, maxc)))
+          : 0;
+
+      // Hair likelihood: darker/richer pixels or golden-blonde strand tones
+      const hairDarkScore = 1 - smoothstep(125, 185, luma);
+      const hairGoldStrandScore =
+        smoothstep(24, 52, warmDiff) * smoothstep(26, 52, chroma) * (1 - smoothstep(192, 226, luma));
+      const colorHairScore = clamp01(Math.max(hairDarkScore, hairGoldStrandScore));
+
+      const wallPenalty = Math.max(isBrightNeutral, isPureHighlightWall);
+      const wVal = clamp01(
+        regionWeight *
+          (1 - exclusion) *
+          (1 - wallPenalty) *
+          (1 - isSkinTone * 0.82) *
+          (0.25 + 0.75 * colorHairScore)
+      );
+
+      rawMask[idx] = wVal;
+      if (wVal > 0.35) {
+        lumaSum += luma * wVal;
+        weightSum += wVal;
+      }
+    }
+  }
+
+  // Fast separable 3x3 box blur for soft hairline anti-aliasing
+  const blurred = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      blurred[i] =
+        (rawMask[i - w - 1] +
+          rawMask[i - w] +
+          rawMask[i - w + 1] +
+          rawMask[i - 1] +
+          rawMask[i] * 2 +
+          rawMask[i + 1] +
+          rawMask[i + w - 1] +
+          rawMask[i + w] +
+          rawMask[i + w + 1]) /
+        10;
+    }
+  }
+
+  return {
+    mask: blurred,
+    avgHairLuma: weightSum > 10 ? lumaSum / weightSum : 105,
+  };
+}
+
+function renderStyledHairCanvas(
+  canvas: HTMLCanvasElement,
+  cache: MaskCache,
+  baseHex: string,
+  highlightHex: string,
+  sheenLevel: number,
+  tintIntensity: number,
+  glossBoost: boolean
+) {
+  const { width, height, sourcePixels, hairMask, avgHairLuma } = cache;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const out = ctx.createImageData(width, height);
+  const dst = out.data;
+
+  const base = hexToRgb(baseHex);
+  const hl = hexToRgb(highlightHex);
+  const baseLuma = 0.299 * base.r + 0.587 * base.g + 0.114 * base.b;
+  const isVeryLightTarget = baseLuma > 135;
+  const safeAvgLuma = Math.max(42, avgHairLuma);
+
+  for (let i = 0; i < width * height; i++) {
+    const p = i * 4;
+    const sr = sourcePixels[p];
+    const sg = sourcePixels[p + 1];
+    const sb = sourcePixels[p + 2];
+    const sa = sourcePixels[p + 3];
+
+    const m = hairMask[i] * tintIntensity;
+    if (m <= 0.01) {
+      dst[p] = sr;
+      dst[p + 1] = sg;
+      dst[p + 2] = sb;
+      dst[p + 3] = sa;
+      continue;
+    }
+
+    const srcLuma = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+    const strandRatio = Math.min(1.65, Math.max(0.28, srcLuma / safeAvgLuma));
+    const hlMix = clamp01((strandRatio - 0.85) * 1.15);
+
+    const tr = base.r * (1 - hlMix) + hl.r * hlMix;
+    const tg = base.g * (1 - hlMix) + hl.g * hlMix;
+    const tb = base.b * (1 - hlMix) + hl.b * hlMix;
+
+    const shadeScale = isVeryLightTarget
+      ? 0.48 + 0.58 * strandRatio
+      : 0.34 + 0.68 * strandRatio;
+
+    let nr = tr * shadeScale;
+    let ng = tg * shadeScale;
+    let nb = tb * shadeScale;
+
+    if (glossBoost && strandRatio > 1.06) {
+      const shimmer = (strandRatio - 1.06) * 24 * sheenLevel;
+      nr += shimmer;
+      ng += shimmer * 0.96;
+      nb += shimmer * 0.88;
+    }
+
+    dst[p] = Math.min(255, Math.max(0, Math.round(sr * (1 - m) + nr * m)));
+    dst[p + 1] = Math.min(255, Math.max(0, Math.round(sg * (1 - m) + ng * m)));
+    dst[p + 2] = Math.min(255, Math.max(0, Math.round(sb * (1 - m) + nb * m)));
+    dst[p + 3] = sa;
+  }
+
+  ctx.putImageData(out, 0, 0);
 }
 
 export default function HairTryOnStage({
@@ -87,26 +342,132 @@ export default function HairTryOnStage({
   customPortraitUrl,
   onSelectPreset,
   onChangeSilhouette,
+  onCustomColorChange,
   onBookLook,
 }: HairTryOnStageProps) {
-  const [compareSplit, setCompareSplit] = useState<number>(100);
+  const [compareSplit, setCompareSplit] = useState<number>(50);
   const [compareEnabled, setCompareEnabled] = useState<boolean>(false);
-  const [tintIntensity, setTintIntensity] = useState<number>(0.72);
+  const [holdOriginal, setHoldOriginal] = useState<boolean>(false);
+  const [tintIntensity, setTintIntensity] = useState<number>(0.85);
   const [glossBoost, setGlossBoost] = useState<boolean>(true);
   const [useCustomPhoto, setUseCustomPhoto] = useState<boolean>(true);
   const [imageError, setImageError] = useState<boolean>(false);
+  const [processing, setProcessing] = useState<boolean>(false);
+
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const styledCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const maskCacheRef = useRef<MaskCache | null>(null);
   const draggingSplitRef = useRef<boolean>(false);
 
   const activePortrait =
     STYLE_PORTRAITS.find((p) => p.id === activeLook.silhouette) ?? STYLE_PORTRAITS[0];
 
-  const displayImageUrl =
-    customPortraitUrl && useCustomPhoto ? customPortraitUrl : activePortrait.image;
+  const isShowingCustom = Boolean(customPortraitUrl && useCustomPhoto);
+  const displayImageUrl = isShowingCustom ? customPortraitUrl! : activePortrait.image;
 
-  const baseLum = getLuminance(activeLook.baseHex);
-  const isDarkShade = baseLum < 0.28;
-  const isLightShade = baseLum > 0.52;
+  // Auto-activate custom selfie whenever user uploads a new portrait
+  useEffect(() => {
+    if (customPortraitUrl) {
+      setUseCustomPhoto(true);
+      setImageError(false);
+    }
+  }, [customPortraitUrl]);
+
+  // Decode source image & build cached hair mask whenever portrait/silhouette changes
+  useEffect(() => {
+    let cancelled = false;
+    setImageError(false);
+    setProcessing(true);
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (cancelled) return;
+      const maxDim = 760;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 760, img.naturalHeight || 760));
+      const w = Math.max(120, Math.round((img.naturalWidth || 640) * scale));
+      const h = Math.max(120, Math.round((img.naturalHeight || 800) * scale));
+
+      const offscreen = document.createElement('canvas');
+      offscreen.width = w;
+      offscreen.height = h;
+      const offCtx = offscreen.getContext('2d');
+      if (!offCtx) {
+        setProcessing(false);
+        return;
+      }
+
+      offCtx.drawImage(img, 0, 0, w, h);
+      const imgData = offCtx.getImageData(0, 0, w, h);
+      const { mask, avgHairLuma } = buildHairMask(
+        imgData.data,
+        w,
+        h,
+        activeLook.silhouette,
+        isShowingCustom
+      );
+
+      const cache: MaskCache = {
+        url: displayImageUrl,
+        silhouette: activeLook.silhouette,
+        isCustom: isShowingCustom,
+        width: w,
+        height: h,
+        sourcePixels: imgData.data,
+        hairMask: mask,
+        avgHairLuma,
+      };
+      maskCacheRef.current = cache;
+
+      if (styledCanvasRef.current) {
+        renderStyledHairCanvas(
+          styledCanvasRef.current,
+          cache,
+          activeLook.baseHex,
+          activeLook.highlightHex,
+          activeLook.sheenLevel,
+          tintIntensity,
+          glossBoost
+        );
+      }
+      setProcessing(false);
+    };
+
+    img.onerror = () => {
+      if (cancelled) return;
+      setImageError(true);
+      setProcessing(false);
+    };
+
+    img.src = displayImageUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [displayImageUrl, activeLook.silhouette, isShowingCustom]);
+
+  // Re-render hair pigment instantly when shade, depth, or gloss changes
+  useEffect(() => {
+    const cache = maskCacheRef.current;
+    const canvas = styledCanvasRef.current;
+    if (!cache || !canvas || cache.url !== displayImageUrl) return;
+
+    renderStyledHairCanvas(
+      canvas,
+      cache,
+      activeLook.baseHex,
+      activeLook.highlightHex,
+      activeLook.sheenLevel,
+      tintIntensity,
+      glossBoost
+    );
+  }, [
+    displayImageUrl,
+    activeLook.baseHex,
+    activeLook.highlightHex,
+    activeLook.sheenLevel,
+    tintIntensity,
+    glossBoost,
+  ]);
 
   const updateSplitFromPointer = (clientX: number) => {
     const el = stageRef.current;
@@ -134,59 +495,47 @@ export default function HairTryOnStage({
   };
 
   const handleDownloadSnapshot = () => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = displayImageUrl;
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 900;
-      canvas.height = 1125;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+    const sourceCanvas = styledCanvasRef.current;
+    if (!sourceCanvas || sourceCanvas.width === 0) return;
 
-      // Cover crop
-      const imgAspect = img.width / img.height;
-      const canvasAspect = canvas.width / canvas.height;
-      let sx = 0,
-        sy = 0,
-        sw = img.width,
-        sh = img.height;
-      if (imgAspect > canvasAspect) {
-        sw = img.height * canvasAspect;
-        sx = (img.width - sw) / 2;
-      } else {
-        sh = img.width / canvasAspect;
-        sy = 0;
-      }
-      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = 900;
+    outCanvas.height = 1125;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) return;
 
-      // Apply subtle hair-zone pigment overlay
-      ctx.save();
-      ctx.globalAlpha = tintIntensity * 0.55;
-      ctx.globalCompositeOperation = isDarkShade ? 'multiply' : 'soft-light';
-      ctx.fillStyle = activeLook.baseHex;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.restore();
+    const imgAspect = sourceCanvas.width / sourceCanvas.height;
+    const canvasAspect = outCanvas.width / outCanvas.height;
+    let sx = 0,
+      sy = 0,
+      sw = sourceCanvas.width,
+      sh = sourceCanvas.height;
+    if (imgAspect > canvasAspect) {
+      sw = sourceCanvas.height * canvasAspect;
+      sx = (sourceCanvas.width - sw) / 2;
+    } else {
+      sh = sourceCanvas.width / canvasAspect;
+      sy = 0;
+    }
+    ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, outCanvas.width, outCanvas.height);
 
-      // Editorial bottom caption bar
-      ctx.fillStyle = 'rgba(42, 36, 33, 0.88)';
-      ctx.fillRect(32, canvas.height - 116, canvas.width - 64, 84);
-      ctx.fillStyle = '#F5F0EA';
-      ctx.font = '600 28px Georgia, serif';
-      ctx.fillText(`Aurelia. — ${activeLook.name}`, 56, canvas.height - 74);
-      ctx.fillStyle = '#D8C7B4';
-      ctx.font = '18px sans-serif';
-      ctx.fillText(
-        `${activePortrait.label} · ${activeLook.finishLabel}`,
-        56,
-        canvas.height - 46
-      );
+    ctx.fillStyle = 'rgba(42, 36, 33, 0.88)';
+    ctx.fillRect(32, outCanvas.height - 116, outCanvas.width - 64, 84);
+    ctx.fillStyle = '#F5F0EA';
+    ctx.font = '600 28px Georgia, serif';
+    ctx.fillText(`Aurelia. — ${activeLook.name}`, 56, outCanvas.height - 74);
+    ctx.fillStyle = '#D8C7B4';
+    ctx.font = '18px sans-serif';
+    ctx.fillText(
+      `${isShowingCustom ? 'Custom Portrait' : activePortrait.label} · ${activeLook.finishLabel}`,
+      56,
+      outCanvas.height - 46
+    );
 
-      const link = document.createElement('a');
-      link.download = `aurelia-look-${activeLook.silhouette}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
-    };
+    const link = document.createElement('a');
+    link.download = `aurelia-look-${activeLook.silhouette}.png`;
+    link.href = outCanvas.toDataURL('image/png');
+    link.click();
   };
 
   const activePresetMatch = HAIR_SHADE_PRESETS.find(
@@ -195,7 +544,7 @@ export default function HairTryOnStage({
 
   return (
     <div className="h-full rounded-[2rem] bg-[#FAF7F3] border border-[#2A2421]/10 p-4 sm:p-6 flex flex-col justify-between gap-5">
-      {/* Main Girl Portrait Stage with Real-Time Hair Color & Style Preview */}
+      {/* Main Girl Portrait Stage with Pixel-Selective Hair Recolor & Compare */}
       <div
         ref={stageRef}
         onPointerDown={handlePointerDown}
@@ -212,58 +561,30 @@ export default function HairTryOnStage({
           </div>
         ) : (
           <>
-            {/* Base Original Portrait (Left side when comparing) */}
+            {/* Base Original Unedited Portrait */}
             <img
               src={displayImageUrl}
-              alt={`${activePortrait.label} hairstyle preview`}
+              alt={`${isShowingCustom ? 'Uploaded portrait' : activePortrait.label} hairstyle preview`}
               referrerPolicy="no-referrer"
               onError={() => setImageError(true)}
-              className={`w-full h-full object-cover ${activePortrait.objectPosition}`}
+              className={`w-full h-full object-cover ${
+                isShowingCustom ? 'object-center' : activePortrait.objectPosition
+              }`}
             />
 
-            {/* Styled Hair Color & Gloss Preview Layer (Clipped to compare divider when enabled) */}
-            <div
-              className="pointer-events-none absolute inset-0"
+            {/* Pixel-Accurate Hair-Only Recolored Canvas */}
+            <canvas
+              ref={styledCanvasRef}
+              className={`pointer-events-none absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${
+                isShowingCustom ? 'object-center' : activePortrait.objectPosition
+              } ${holdOriginal || processing ? 'opacity-0' : 'opacity-100'}`}
               style={{
                 clipPath: compareEnabled ? `inset(0 0 0 ${compareSplit}%)` : 'inset(0 0 0 0)',
               }}
-            >
-              {/* Primary Hair Color Tone Layer (feathered away from central face oval so skin stays natural) */}
-              <div
-                className="absolute inset-0 transition-colors duration-300"
-                style={{
-                  background: `radial-gradient(ellipse 36% 42% at 50% 44%, transparent 32%, ${activeLook.baseHex} 78%)`,
-                  mixBlendMode: isDarkShade ? 'multiply' : 'color',
-                  opacity: Math.min(0.88, tintIntensity * (isDarkShade ? 0.82 : 0.72)),
-                }}
-              />
+            />
 
-              {/* Highlight Ribbon & Warmth/Coolness Glaze */}
-              <div
-                className="absolute inset-0 transition-colors duration-300"
-                style={{
-                  background: `radial-gradient(ellipse 40% 45% at 50% 44%, transparent 38%, ${activeLook.highlightHex} 86%)`,
-                  mixBlendMode: isLightShade ? 'screen' : 'soft-light',
-                  opacity: Math.min(0.75, tintIntensity * (isLightShade ? 0.42 : 0.65)),
-                }}
-              />
-
-              {/* Silk Cuticle Gloss Sheen */}
-              {glossBoost && (
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(125deg, transparent 22%, rgba(255, 248, 236, 0.24) 44%, transparent 62%)',
-                    mixBlendMode: 'soft-light',
-                    opacity: activeLook.sheenLevel,
-                  }}
-                />
-              )}
-            </div>
-
-            {/* Draggable Before / After Split Line */}
-            {compareEnabled && (
+            {/* Draggable Before / After Split Divider */}
+            {compareEnabled && !holdOriginal && (
               <>
                 <div
                   className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-white/95 shadow-sm"
@@ -274,7 +595,7 @@ export default function HairTryOnStage({
                   </div>
                 </div>
                 <span className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-[#2A2421]/80 text-white text-[11px] font-medium px-3 py-1">
-                  Original
+                  Original Hair
                 </span>
                 <span className="pointer-events-none absolute bottom-3 right-3 rounded-full bg-[#B59272]/95 text-white text-[11px] font-medium px-3 py-1">
                   {activeLook.name}
@@ -284,9 +605,9 @@ export default function HairTryOnStage({
           </>
         )}
 
-        {/* Top Overlay Info & Quick Actions */}
+        {/* Top Overlay Info & Quick Check Actions */}
         <div className="absolute top-3.5 left-3.5 right-3.5 flex items-start justify-between gap-3">
-          <div className="rounded-2xl bg-[#FAF6F1]/92 border border-[#2A2421]/10 px-3.5 py-2 max-w-[260px]">
+          <div className="rounded-2xl bg-[#FAF6F1]/92 border border-[#2A2421]/10 px-3.5 py-2 max-w-[255px]">
             <div className="flex items-center gap-2">
               <span
                 className="w-4 h-4 rounded-full border border-[#2A2421]/20 shrink-0"
@@ -295,15 +616,18 @@ export default function HairTryOnStage({
                 }}
               />
               <span className="text-[11px] font-medium text-[#9C7959] truncate">
-                {activePortrait.label}
+                {isShowingCustom ? 'Your Portrait' : activePortrait.label}
               </span>
             </div>
             <p className="font-serif text-lg sm:text-xl text-[#2A2421] leading-tight mt-0.5 truncate">
-              {activeLook.name}
+              {holdOriginal ? 'Original Uncolored Hair' : activeLook.name}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <div
+            className="flex flex-wrap items-center justify-end gap-1.5"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
             {customPortraitUrl && (
               <button
                 type="button"
@@ -311,7 +635,7 @@ export default function HairTryOnStage({
                 className={`px-3 py-1.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
                   useCustomPhoto
                     ? 'bg-[#2A2421] text-white border-[#2A2421]'
-                    : 'bg-[#FAF6F1]/94 text-[#2A2421] border-[#2A2421]/15'
+                    : 'bg-[#FAF6F1]/94 text-[#2A2421] border-[#2A2421]/15 hover:bg-white'
                 }`}
               >
                 {useCustomPhoto ? 'My Selfie' : 'Studio Model'}
@@ -320,10 +644,28 @@ export default function HairTryOnStage({
 
             <button
               type="button"
+              onMouseDown={() => setHoldOriginal(true)}
+              onMouseUp={() => setHoldOriginal(false)}
+              onMouseLeave={() => setHoldOriginal(false)}
+              onTouchStart={() => setHoldOriginal(true)}
+              onTouchEnd={() => setHoldOriginal(false)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                holdOriginal
+                  ? 'bg-[#2A2421] text-white border-[#2A2421]'
+                  : 'bg-[#FAF6F1]/94 text-[#2A2421] border-[#2A2421]/15 hover:bg-white'
+              }`}
+              title="Press and hold to inspect original uncolored hair"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              Original
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setCompareEnabled((v) => {
                   const next = !v;
-                  setCompareSplit(next ? 50 : 100);
+                  if (next) setCompareSplit(50);
                   return next;
                 });
               }}
@@ -334,7 +676,7 @@ export default function HairTryOnStage({
               }`}
             >
               <Columns2 className="w-3.5 h-3.5" />
-              Compare
+              Split Check
             </button>
 
             <button
@@ -350,9 +692,9 @@ export default function HairTryOnStage({
         </div>
       </div>
 
-      {/* Controls Below Portrait: 1. Check Hairstyle, 2. Change Hair Color, 3. Tone Strength & Gloss */}
+      {/* Interactive Options: 1. Hairstyle Check, 2. Hair Color & Custom Picker, 3. Depth & Gloss */}
       <div className="space-y-4">
-        {/* 1. Hairstyle Switcher */}
+        {/* 1. Hairstyle Silhouette Switcher */}
         <div>
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-[#5C534E]">
@@ -362,7 +704,7 @@ export default function HairTryOnStage({
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {STYLE_PORTRAITS.map((style) => {
-              const selected = activeLook.silhouette === style.id;
+              const selected = !isShowingCustom && activeLook.silhouette === style.id;
               return (
                 <button
                   key={style.id}
@@ -391,7 +733,7 @@ export default function HairTryOnStage({
           </div>
         </div>
 
-        {/* 2. Hair Color Selector */}
+        {/* 2. Hair Color Selector + Custom Shade Picker */}
         <div>
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-medium text-[#5C534E]">
@@ -401,6 +743,7 @@ export default function HairTryOnStage({
               {activeLook.formulaNote || activePresetMatch?.formulaNote || activeLook.finishLabel}
             </span>
           </div>
+
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {presets.map((preset) => {
               const selected =
@@ -434,19 +777,34 @@ export default function HairTryOnStage({
           </div>
         </div>
 
-        {/* 3. Shade Depth Slider, Gloss Toggle & Book CTA */}
+        {/* 3. Custom Shade Picker, Color Depth Slider, Gloss Toggle & Book CTA */}
         <div className="pt-2 border-t border-[#2A2421]/10 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+            <label className="inline-flex items-center gap-2 rounded-full bg-white border border-[#2A2421]/15 px-3 py-1.5 text-xs font-medium text-[#2A2421] hover:border-[#B59272] cursor-pointer">
+              <Palette className="w-3.5 h-3.5 text-[#9C7959]" />
+              <span>Custom Shade</span>
+              <input
+                type="color"
+                value={activeLook.baseHex}
+                onChange={(e) => {
+                  const chosen = e.target.value;
+                  onCustomColorChange(chosen, deriveHighlightHex(chosen));
+                }}
+                className="w-5 h-5 rounded-full border-0 bg-transparent p-0 cursor-pointer"
+                aria-label="Pick a custom hair color"
+              />
+            </label>
+
             <label className="flex items-center gap-2 text-xs text-[#5C534E]">
-              <span>Color Depth</span>
+              <span>Depth {Math.round(tintIntensity * 100)}%</span>
               <input
                 type="range"
-                min={0.15}
+                min={0.2}
                 max={1}
                 step={0.05}
                 value={tintIntensity}
                 onChange={(e) => setTintIntensity(parseFloat(e.target.value))}
-                className="w-24 accent-[#B59272] cursor-pointer"
+                className="w-20 sm:w-24 accent-[#B59272] cursor-pointer tabular-nums"
                 aria-label="Adjust hair color intensity"
               />
             </label>
@@ -466,9 +824,10 @@ export default function HairTryOnStage({
             <button
               type="button"
               onClick={() => {
-                setTintIntensity(0.72);
+                setTintIntensity(0.85);
                 setGlossBoost(true);
                 setCompareEnabled(false);
+                setHoldOriginal(false);
                 onSelectPreset(presets[0]);
               }}
               className="inline-flex items-center gap-1 text-xs text-[#7A6D64] hover:text-[#2A2421] cursor-pointer"
