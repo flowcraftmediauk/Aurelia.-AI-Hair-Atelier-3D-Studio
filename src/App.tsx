@@ -15,11 +15,10 @@ import {
   type ServiceCategory,
 } from './data/salonData';
 import HeroSculpture3D from './components/HeroSculpture3D';
-import HairStudio3DCanvas, { type Active3DLook } from './components/HairStudio3DCanvas';
+import HairTryOnStage, { type ActiveHairLook } from './components/HairTryOnStage';
 import AIConsultationPanel from './components/AIConsultationPanel';
 import BookingModal from './components/BookingModal';
 import GiftCardModal from './components/GiftCardModal';
-import AtelierRoom3D from './components/AtelierRoom3D';
 import TiltCard3D from './components/TiltCard3D';
 import CircularStamp from './components/CircularStamp';
 
@@ -59,15 +58,15 @@ function ImageWithFallback({
 export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [selectedServiceId, setSelectedServiceId] = useState<ServiceCategory['id']>('hairdressing');
-  const [active3DLook, setActive3DLook] = useState<Active3DLook>({
+  const [customPortraitUrl, setCustomPortraitUrl] = useState<string | null>(null);
+  const [activeLook, setActiveLook] = useState<ActiveHairLook>({
     name: HAIR_SHADE_PRESETS[0].name,
     silhouette: HAIR_SHADE_PRESETS[0].silhouette,
     baseHex: HAIR_SHADE_PRESETS[0].baseHex,
     highlightHex: HAIR_SHADE_PRESETS[0].highlightHex,
     sheenLevel: HAIR_SHADE_PRESETS[0].sheenLevel,
-    waveFrequency: HAIR_SHADE_PRESETS[0].waveFrequency,
-    waveAmplitude: HAIR_SHADE_PRESETS[0].waveAmplitude,
     finishLabel: HAIR_SHADE_PRESETS[0].finishLabel,
+    formulaNote: HAIR_SHADE_PRESETS[0].formulaNote,
   });
 
   const [bookingOpen, setBookingOpen] = useState(false);
@@ -97,20 +96,19 @@ export default function App() {
   };
 
   const handleSelectPreset = (preset: HairShadePreset) => {
-    setActive3DLook({
+    setActiveLook((prev) => ({
+      ...prev,
       name: preset.name,
-      silhouette: preset.silhouette,
       baseHex: preset.baseHex,
       highlightHex: preset.highlightHex,
       sheenLevel: preset.sheenLevel,
-      waveFrequency: preset.waveFrequency,
-      waveAmplitude: preset.waveAmplitude,
       finishLabel: preset.finishLabel,
-    });
+      formulaNote: preset.formulaNote,
+    }));
   };
 
   const handleChangeSilhouette = (silhouette: HairSilhouetteId) => {
-    setActive3DLook((prev) => ({
+    setActiveLook((prev) => ({
       ...prev,
       silhouette,
     }));
@@ -125,15 +123,14 @@ export default function App() {
         ? rec.silhouetteStyle
         : 'waves';
 
-    setActive3DLook({
+    setActiveLook({
       name: rec.colorFormula || rec.lookTitle,
       silhouette: validSil,
       baseHex: /^#[0-9a-fA-F]{6}$/.test(rec.baseHex) ? rec.baseHex : '#5E3824',
       highlightHex: /^#[0-9a-fA-F]{6}$/.test(rec.highlightHex) ? rec.highlightHex : '#C28A5B',
       sheenLevel: Math.min(0.98, Math.max(0.35, rec.sheenLevel || 0.85)),
-      waveFrequency: Math.min(3.8, Math.max(1.0, rec.waveFrequency || 2.2)),
-      waveAmplitude: Math.min(0.42, Math.max(0.08, rec.waveAmplitude || 0.24)),
       finishLabel: 'AI Calibrated Finish',
+      formulaNote: rec.cutArchitecture,
     });
   };
 
@@ -145,16 +142,15 @@ export default function App() {
     });
   };
 
-  const handlePreviewLookbookIn3D = (entry: LookbookEntry) => {
-    setActive3DLook({
+  const handlePreviewLookbook = (entry: LookbookEntry) => {
+    setActiveLook({
       name: entry.title,
       silhouette: entry.silhouette,
       baseHex: entry.baseHex,
       highlightHex: entry.highlightHex,
       sheenLevel: entry.sheenLevel,
-      waveFrequency: entry.waveFrequency,
-      waveAmplitude: entry.waveAmplitude,
       finishLabel: 'Lookbook Signature',
+      formulaNote: entry.formulaUsed,
     });
     document.getElementById('ai-studio')?.scrollIntoView({ behavior: 'smooth' });
   };
@@ -195,7 +191,7 @@ export default function App() {
               href="#ai-studio"
               className="hover:text-[#2A2421] transition-colors whitespace-nowrap shrink-0"
             >
-              AI 3D Studio
+              AI Hair Studio
             </a>
             <a
               href="#atelier"
@@ -247,7 +243,7 @@ export default function App() {
                 Services
               </a>
               <a href="#ai-studio" onClick={() => setMobileNavOpen(false)}>
-                AI 3D Studio
+                AI Hair Studio
               </a>
               <a href="#atelier" onClick={() => setMobileNavOpen(false)}>
                 Atelier
@@ -274,7 +270,7 @@ export default function App() {
       </header>
 
       <main>
-        {/* HERO SECTION — Arched portrait, circular stamp & live 3D sculpture halo */}
+        {/* HOME PAGE HERO — Signature 3D Brushed-Brass & Silk Halo around Arched Portrait */}
         <section className="relative overflow-hidden pt-10 pb-16 lg:pt-14 lg:pb-24">
           <div
             aria-hidden="true"
@@ -285,7 +281,7 @@ export default function App() {
             <div className="lg:col-span-6 space-y-8">
               <div className="space-y-2">
                 <p className="text-xs text-[#7A6D64]">
-                  Mayfair · Chelsea · 3D Silhouette &amp; AI Pigment Mapping
+                  Mayfair · Chelsea · London Bespoke Hair Atelier
                 </p>
                 <h1
                   className="font-serif font-normal text-[#2A2421] tracking-tight leading-[0.98]"
@@ -307,11 +303,11 @@ export default function App() {
                   href="#ai-studio"
                   className="inline-flex items-center justify-center gap-2.5 rounded-full bg-[#B59272] hover:bg-[#9C7959] text-white text-sm font-medium px-7 py-3.5 transition-colors whitespace-nowrap shrink-0"
                 >
-                  Try 3D Studio
+                  Try Hair &amp; Color AI
                   <ArrowRight className="w-4 h-4" />
                 </a>
                 <p className="text-xs sm:text-sm text-[#5C534E] leading-relaxed">
-                  Comfort, individual 3D proportion diagnostics, and bespoke color artistry tailored
+                  Comfort, individual proportion diagnostics, and bespoke color artistry tailored
                   to your natural movement.
                 </p>
               </div>
@@ -341,6 +337,7 @@ export default function App() {
                   />
                 </div>
 
+                {/* Home Page 3D Brushed-Brass & Silk Halo */}
                 <div className="absolute -inset-6 z-10">
                   <HeroSculpture3D />
                 </div>
@@ -464,50 +461,57 @@ export default function App() {
             </div>
 
             <p className="mt-8 text-center text-xs text-[#7A6D64] max-w-lg mx-auto leading-relaxed">
-              Visits to the atelier include complimentary 3D silhouette diagnostics &amp; botanical
+              Visits to the atelier include complimentary proportion diagnostics &amp; botanical
               scalp mapping prior to every appointment.
             </p>
           </div>
         </section>
 
-        {/* 3D INTERACTIVE HAIR & AI CONSULTATION STUDIO */}
+        {/* AI HAIR & COLOR TRY-ON STUDIO — Real Girl Portraits + Shade Change + Hair Check */}
         <section id="ai-studio" className="py-16 lg:py-24 bg-[#F5F0EA]">
           <div className="max-w-[1220px] mx-auto px-6">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
               <div>
                 <p className="text-xs text-[#7A6D64]">
-                  Three.js Real-Time Shader &amp; Gemini Hair Chemist
+                  Virtual Shade Try-On &amp; AI Style Advisor
                 </p>
                 <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl text-[#2A2421] mt-1">
-                  Interactive 3D &amp; AI Hair Studio
+                  AI Hair &amp; Color Try-On Studio
                 </h2>
               </div>
               <p className="text-sm text-[#5C534E] max-w-md leading-relaxed">
-                Switch haircut silhouettes, inspect cuticle layers, or consult our AI director to
-                generate a calibrated pigment formula synced straight to the 3D sculpture.
+                Preview hairstyles, change and compare hair colors on real editorial portraits or
+                your own selfie, and consult our AI director for a bespoke formula.
               </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch gap-8">
               <div className="lg:col-span-7">
-                <HairStudio3DCanvas
-                  activeLook={active3DLook}
+                <HairTryOnStage
+                  activeLook={activeLook}
                   presets={HAIR_SHADE_PRESETS}
+                  customPortraitUrl={customPortraitUrl}
                   onSelectPreset={handleSelectPreset}
                   onChangeSilhouette={handleChangeSilhouette}
+                  onBookLook={() =>
+                    openBooking({
+                      formula: `${activeLook.name} (${activeLook.silhouette})`,
+                    })
+                  }
                 />
               </div>
               <div className="lg:col-span-5">
                 <AIConsultationPanel
                   onRecommendationReady={handleAIRecommendation}
                   onBookRecommendation={handleBookAIRecommendation}
+                  onCustomPortraitChange={setCustomPortraitUrl}
                 />
               </div>
             </div>
           </div>
         </section>
 
-        {/* ATELIER STORY & 3D VIRTUAL SUITE SHOWCASE */}
+        {/* ATELIER STORY & SHOWCASE */}
         <section id="atelier" className="bg-[#E6DDD3] py-16 lg:py-24 border-y border-[#2A2421]/8">
           <div className="max-w-[1220px] mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 items-center gap-12">
             <div className="lg:col-span-5 relative flex justify-center">
@@ -527,11 +531,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setStudioTourOpen(true)}
-                  aria-label="Launch 3D Virtual Salon Suite Tour"
-                  className="absolute bottom-6 right-5 z-20 inline-flex items-center gap-2 px-4 h-14 rounded-full bg-[#F5F0EA]/95 hover:bg-white text-[#2A2421] border border-[#2A2421]/15 transition-transform hover:scale-105 cursor-pointer"
+                  aria-label="Open Atelier Interior Tour"
+                  className="absolute bottom-6 right-5 z-20 w-16 h-16 rounded-full bg-[#F5F0EA]/95 hover:bg-white text-[#2A2421] border border-[#2A2421]/15 flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
                 >
-                  <Play className="w-4 h-4 fill-[#2A2421]" />
-                  <span className="text-xs font-medium whitespace-nowrap">3D Suite Tour</span>
+                  <Play className="w-5 h-5 fill-[#2A2421] ml-0.5" />
                 </button>
               </div>
             </div>
@@ -552,7 +555,7 @@ export default function App() {
                   </div>
                   <p className="text-xs sm:text-sm text-[#4A423C] leading-relaxed">
                     A thoughtful gift for someone you cherish is our Atelier Gift Card, redeemable
-                    for any 3D mapped cut, dimensional gloss, or Japanese head spa ritual.
+                    for any bespoke cut, dimensional gloss, or Japanese head spa ritual.
                   </p>
                   <button
                     type="button"
@@ -573,15 +576,15 @@ export default function App() {
                     />
                   </div>
                   <p className="text-xs sm:text-sm text-[#4A423C] leading-relaxed">
-                    Every guest is unique, and so should be their silhouette. Step inside our
-                    interactive 3D Mayfair suite to preview the salon architecture before visiting.
+                    Every guest is unique, and so should be their silhouette. Step inside our calm
+                    Mayfair &amp; Chelsea suites designed around natural daylight mirrors.
                   </p>
                   <button
                     type="button"
                     onClick={() => setStudioTourOpen(true)}
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2A2421] hover:text-[#9C7959] underline underline-offset-4 cursor-pointer"
                   >
-                    Explore 3D Salon Suite
+                    View Salon Suite
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </article>
@@ -710,10 +713,10 @@ export default function App() {
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#2A2421]/6">
                         <button
                           type="button"
-                          onClick={() => handlePreviewLookbookIn3D(entry)}
+                          onClick={() => handlePreviewLookbook(entry)}
                           className="text-xs font-medium text-[#9C7959] hover:text-[#2A2421] underline underline-offset-4 cursor-pointer"
                         >
-                          Load in 3D Studio
+                          Try This Look
                         </button>
                         <button
                           type="button"
@@ -791,7 +794,7 @@ export default function App() {
                 onClick={() => setStudioTourOpen(true)}
                 className="hover:text-[#2A2421] underline underline-offset-4 cursor-pointer"
               >
-                3D Suite Tour
+                Salon Suite
               </button>
             </div>
             <div>
@@ -802,7 +805,7 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Interactive 3D Virtual Salon Suite Modal */}
+      {/* Editorial Salon Suite Modal */}
       {studioTourOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#2A2421]/65 p-4 overflow-y-auto"
@@ -810,32 +813,34 @@ export default function App() {
           aria-modal="true"
           aria-labelledby="studio-tour-title"
         >
-          <div className="relative w-full max-w-3xl rounded-[2rem] bg-[#F5F0EA] border border-[#2A2421]/15 overflow-hidden text-[#2A2421] my-auto">
+          <div className="relative w-full max-w-2xl rounded-[2rem] bg-[#F5F0EA] border border-[#2A2421]/15 overflow-hidden text-[#2A2421] my-auto">
             <button
               type="button"
               onClick={() => setStudioTourOpen(false)}
               className="absolute top-4 right-4 z-10 p-2 rounded-full bg-[#F5F0EA]/95 text-[#2A2421] hover:bg-white transition-colors cursor-pointer"
-              aria-label="Close 3D studio tour"
+              aria-label="Close salon suite dialog"
             >
               <X className="w-5 h-5" />
             </button>
 
-            <div className="p-4 sm:p-6 pb-0">
-              <AtelierRoom3D />
+            <div className="aspect-[16/10] bg-[#EAE1D7]">
+              <ImageWithFallback
+                src={STUDIO_INTERIOR_IMAGE}
+                alt="Inside Aurelia Mayfair Atelier"
+                className="w-full h-full object-cover"
+              />
             </div>
 
             <div className="p-6 sm:p-8 space-y-3">
-              <p className="text-xs text-[#7A6D64]">
-                Interactive 3D Suite Walkthrough · Drag to Orbit
-              </p>
+              <p className="text-xs text-[#7A6D64]">Mayfair &amp; Chelsea · Architectural Suite</p>
               <h3 id="studio-tour-title" className="font-serif text-3xl">
                 Designed for Calm, Light &amp; Precision
               </h3>
               <p className="text-sm text-[#5C534E] leading-relaxed">
-                Explore our Mayfair styling suite in 3D: honed travertine arches, herringbone oak
-                acoustics, and daylight-calibrated mirrors engineered for accurate pigment evaluation.
+                Our suites pair honed travertine acoustics, herringbone oak floors, and daylight
+                mirrors engineered for accurate hair color and effortless comfort.
               </p>
-              <div className="pt-2 flex justify-end gap-3">
+              <div className="pt-2 flex justify-end">
                 <button
                   type="button"
                   onClick={() => {

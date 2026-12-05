@@ -5,6 +5,7 @@ import type { AIConsultationResult } from '../data/salonData';
 interface AIConsultationPanelProps {
   onRecommendationReady: (result: AIConsultationResult) => void;
   onBookRecommendation: (result: AIConsultationResult) => void;
+  onCustomPortraitChange?: (dataUrl: string | null) => void;
 }
 
 const FACE_SHAPES = ['Oval', 'Round', 'Square', 'Heart', 'Diamond', 'Oblong'];
@@ -65,6 +66,7 @@ const SAVED_LOOKS_KEY = 'aurelia_saved_ai_looks_v1';
 export default function AIConsultationPanel({
   onRecommendationReady,
   onBookRecommendation,
+  onCustomPortraitChange,
 }: AIConsultationPanelProps) {
   const [faceShape, setFaceShape] = useState('Oval');
   const [hairTexture, setHairTexture] = useState('Medium Wavy');
@@ -121,6 +123,7 @@ export default function AIConsultationPanel({
       if (typeof reader.result === 'string') {
         setUploadedPreview(reader.result);
         setUploadedMime(file.type || 'image/jpeg');
+        onCustomPortraitChange?.(reader.result);
       }
     };
     reader.readAsDataURL(file);
@@ -170,14 +173,17 @@ export default function AIConsultationPanel({
 
   const isCurrentSaved =
     result !== null &&
-    savedLooks.some((item) => item.lookTitle === result.lookTitle && item.colorFormula === result.colorFormula);
+    savedLooks.some(
+      (item) => item.lookTitle === result.lookTitle && item.colorFormula === result.colorFormula
+    );
 
   const toggleSaveLook = () => {
     if (!result) return;
     if (isCurrentSaved) {
       setSavedLooks((prev) =>
         prev.filter(
-          (item) => !(item.lookTitle === result.lookTitle && item.colorFormula === result.colorFormula)
+          (item) =>
+            !(item.lookTitle === result.lookTitle && item.colorFormula === result.colorFormula)
         )
       );
     } else {
@@ -222,7 +228,7 @@ export default function AIConsultationPanel({
         {showSavedDrawer ? (
           <div className="mt-5 space-y-3">
             <p className="text-xs text-[#7A6D64]">
-              Saved AI Formulas (click to preview on the 3D sculpture)
+              Saved AI Formulas (click to preview shade &amp; hairstyle)
             </p>
             {savedLooks.map((look, index) => (
               <div
@@ -266,7 +272,6 @@ export default function AIConsultationPanel({
           </div>
         ) : !result ? (
           <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-            {/* Quick Muse Presets */}
             <div className="flex flex-wrap items-center gap-1.5 pb-1">
               <span className="text-[11px] text-[#7A6D64] mr-1">Quick Muse:</span>
               {QUICK_MUSE_PROFILES.map((muse) => (
@@ -387,7 +392,7 @@ export default function AIConsultationPanel({
 
             <div>
               <span className="block text-xs font-medium text-[#5C534E] mb-1">
-                Optional Portrait Photo (for facial proportion &amp; undertone check)
+                Optional Portrait Photo (try shades directly on your photo)
               </span>
               <input
                 ref={fileInputRef}
@@ -405,7 +410,7 @@ export default function AIConsultationPanel({
                       className="w-10 h-10 rounded-lg object-cover shrink-0"
                     />
                     <span className="text-xs text-[#2A2421] truncate">
-                      Portrait ready for AI analysis
+                      Portrait loaded on preview &amp; AI
                     </span>
                   </div>
                   <button
@@ -413,6 +418,7 @@ export default function AIConsultationPanel({
                     onClick={() => {
                       setUploadedPreview(null);
                       setUploadedMime(null);
+                      onCustomPortraitChange?.(null);
                       if (fileInputRef.current) fileInputRef.current.value = '';
                     }}
                     className="p-1.5 rounded-lg text-[#7A6D64] hover:text-[#2A2421] hover:bg-[#F5F0EA]"
@@ -461,7 +467,7 @@ export default function AIConsultationPanel({
               className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#B59272] hover:bg-[#9C7959] disabled:opacity-60 text-white text-sm font-medium px-6 py-3.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" />
-              {loading ? 'Composing Formula & 3D Preview...' : 'Generate AI Formula & 3D Look'}
+              {loading ? 'Composing Hair & Color Formula...' : 'Generate AI Hair & Color Look'}
             </button>
           </form>
         ) : (
@@ -542,7 +548,7 @@ export default function AIConsultationPanel({
                 onClick={() => onRecommendationReady(result)}
                 className="inline-flex items-center justify-center rounded-full border border-[#2A2421]/20 hover:border-[#2A2421]/45 text-[#2A2421] text-xs font-medium px-4 py-3 transition-colors whitespace-nowrap cursor-pointer"
               >
-                Sync 3D
+                Apply to Preview
               </button>
             </div>
           </div>
@@ -550,7 +556,7 @@ export default function AIConsultationPanel({
       </div>
 
       <p className="mt-5 pt-3 border-t border-[#2A2421]/10 text-[11px] text-[#7A6D64]">
-        Selecting Generate morphs the 3D haircut silhouette, sheen, and ribbon tones in real time.
+        Selecting Generate updates the portrait hairstyle, pigment tone, and gloss finish.
       </p>
     </div>
   );
